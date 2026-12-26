@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Wallet,
   Plus,
@@ -17,7 +17,11 @@ import {
   Users,
   User,
   Edit2,
-  Trash2
+  Trash2,
+  Search,
+  Filter,
+  RotateCcw,
+  ArrowUpDown
 } from 'lucide-react';
 import { toast } from 'sonner';
 import WatermarkIcon from '../../../components/WatermarkIcon';
@@ -30,6 +34,22 @@ import {
   getLiveRatesInfo
 } from '../../../utils/currencies';
 import { cleanCountryText } from '../../../utils/countries';
+
+function getGastoRegistrationTimestamp(g) {
+  if (!g) return 0;
+  const rawCreated = g.createdAt || g.timestampReal;
+  if (rawCreated) {
+    const t = new Date(rawCreated).getTime();
+    if (!isNaN(t)) return t;
+  }
+  const idMatch = typeof g.id === 'string' ? g.id.match(/(\d{13})/) : null;
+  if (idMatch) return Number(idMatch[1]);
+  if (g.fechaGasto) {
+    const fg = new Date(g.fechaGasto).getTime();
+    if (!isNaN(fg)) return fg;
+  }
+  return 0;
+}
 
 export function BilleteraView({
   activeViaje,
@@ -44,6 +64,94 @@ export function BilleteraView({
   const [showAllConversionsGlobal, setShowAllConversionsGlobal] = useState(false);
   const [ratesInfo, setRatesInfo] = useState(getLiveRatesInfo());
   const [syncingRates, setSyncingRates] = useState(false);
+
+  // Filtros y ordenamiento (por defecto: último registrado primero)
+  const [searchText, setSearchText] = useState('');
+  const [selectedCategoria, setSelectedCategoria] = useState('todas');
+  const [selectedTipo, setSelectedTipo] = useState('todos'); // todos | adelantado | en_ruta | en_ppto | fuera_ppto | ingresos | grupal
+  const [selectedTC, setSelectedTC] = useState('todas');
+  const [sortBy, setSortBy] = useState('registro_desc'); // registro_desc | fecha_desc | monto_desc | monto_asc
+  const [showFilters, setShowFilters] = useState(false);
+
+  const availableCategorias = useMemo(() => {
+    const set = new Set();
+    (gastos || []).forEach((g) => {
+      if (g.categoria) set.add(g.categoria.toLowerCase());
+    });
+    return Array.from(set).sort();
+  }, [gastos]);
+
+  const availableTCs = useMemo(() => {
+    const set = new Set();
+    (gastos || []).forEach((g) => {
+      if (g.tarjetaCredito && g.tarjetaCredito.trim()) set.add(g.tarjetaCredito.trim());
+    });
+    return Array.from(set).sort();
+  }, [gastos]);
+
+  const filteredAndSortedGastos = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    const list = (gastos || []).filter((g) => {
+      const cat = (g.categoria || 'otros').toLowerCase();
+      if (selectedCategoria !== 'todas' && cat !== selectedCategoria) return false;
+
+      if (selectedTipo === 'adelantado' && !g.pagadoAdelantado) return false;
+      if (selectedTipo === 'en_ruta' && g.pagadoAdelantado) return false;
+      if (selectedTipo === 'en_ppto' && (g.noComputar || g.esIngreso)) return false;
+      if (selectedTipo === 'fuera_ppto' && !g.noComputar) return false;
+      if (selectedTipo === 'ingresos' && !g.esIngreso) return false;
+      if (selectedTipo === 'grupal' && !(Number(g.cantidadPersonas) > 1)) return false;
+
+      if (selectedTC !== 'todas') {
+        if (selectedTC === '__sin_tc__') {
+          if (g.tarjetaCredito && g.tarjetaCredito.trim()) return false;
+        } else if ((g.tarjetaCredito || '').trim().toLowerCase() !== selectedTC.toLowerCase()) {
+          return false;
+        }
+      }
+
+      if (q) {
+        const hay = `${g.concepto || ''} ${g.categoria || ''} ${g.tarjetaCredito || ''} ${g.monedaOriginal || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'fecha_desc') {
+        return new Date(b.fechaGasto || 0).getTime() - new Date(a.fechaGasto || 0).getTime();
+      }
+      if (sortBy === 'monto_desc') {
+        return (Number(b.montoCOP) || 0) - (Number(a.montoCOP) || 0);
+      }
+      if (sortBy === 'monto_asc') {
+        return (Number(a.montoCOP) || 0) - (Number(b.montoCOP) || 0);
+      }
+      // Por defecto: lo último registrado primero
+      const diffReg = getGastoRegistrationTimestamp(b) - getGastoRegistrationTimestamp(a);
+      if (diffReg !== 0) return diffReg;
+      return new Date(b.fechaGasto || 0).getTime() - new Date(a.fechaGasto || 0).getTime();
+    });
+  }, [gastos, searchText, selectedCategoria, selectedTipo, selectedTC, sortBy]);
+
+  const activeFiltersCount = [
+    searchText.trim() !== '',
+    selectedCategoria !== 'todas',
+    selectedTipo !== 'todos',
+    selectedTC !== 'todas'
+  ].filter(Boolean).length;
+
+  const filteredTotalCOP = useMemo(
+    () => filteredAndSortedGastos.reduce((acc, g) => acc + (g.esIngreso ? -(Number(g.montoCOP) || 0) : (Number(g.montoCOP) || 0)), 0),
+    [filteredAndSortedGastos]
+  );
+
+  const clearFilters = () => {
+    setSearchText('');
+    setSelectedCategoria('todas');
+    setSelectedTipo('todos');
+    setSelectedTC('todas');
+  };
 
   React.useEffect(() => {
     syncLiveCurrencyRates().then(setRatesInfo);
@@ -158,6 +266,142 @@ export function BilleteraView({
         </div>
       </div>
 
+      {/* Barra de Búsqueda, Ordenamiento y Filtros por Tipo */}
+      {gastos.length > 0 && (
+        <div className="p-3 sm:p-3.5 rounded-xl bg-[#0E121B] border border-[#1C2436] mb-4 relative z-10 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-[#8492A6] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Buscar gasto, tarjeta, moneda..."
+                className="w-full bg-[#151B27] border border-[#1C2436] focus:border-[#00FF85] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#F1F5F9] placeholder-[#8492A6] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1 bg-[#151B27] border border-[#1C2436] rounded-lg px-2 py-1">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-[#F1F5F9] focus:outline-none cursor-pointer"
+                >
+                  <option value="registro_desc">Últimos registrados</option>
+                  <option value="fecha_desc">Fecha de compra</option>
+                  <option value="monto_desc">Mayor valor (COP)</option>
+                  <option value="monto_asc">Menor valor (COP)</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  showFilters || activeFiltersCount > 0
+                    ? 'bg-[#00E5FF]/15 border-[#00E5FF]/40 text-[#00E5FF]'
+                    : 'bg-[#151B27] border-[#1C2436] text-[#8492A6] hover:text-[#F1F5F9]'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Filtros</span>
+                {activeFiltersCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#00E5FF] text-[#080A0F] text-[10px]">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+
+              {activeFiltersCount > 0 && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="px-2 py-1.5 rounded-lg bg-[#FF2E55]/10 border border-[#FF2E55]/30 text-[#FF2E55] text-xs font-bold cursor-pointer flex items-center gap-1"
+                  title="Limpiar filtros"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showFilters && (
+            <div className="pt-2.5 border-t border-[#1C2436] grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#8492A6] mb-1">
+                  Categoría
+                </label>
+                <select
+                  value={selectedCategoria}
+                  onChange={(e) => setSelectedCategoria(e.target.value)}
+                  className="w-full bg-[#151B27] border border-[#1C2436] rounded-lg px-2.5 py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                >
+                  <option value="todas">Todas las categorías</option>
+                  {availableCategorias.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat === 'impuestos' ? 'Impuestos / Permisos' : cat.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#8492A6] mb-1">
+                  Tipo / Modalidad
+                </label>
+                <select
+                  value={selectedTipo}
+                  onChange={(e) => setSelectedTipo(e.target.value)}
+                  className="w-full bg-[#151B27] border border-[#1C2436] rounded-lg px-2.5 py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                >
+                  <option value="todos">Todos los tipos</option>
+                  <option value="adelantado">Pre-Viaje (Adelantado)</option>
+                  <option value="en_ruta">En Ruta (Destino)</option>
+                  <option value="en_ppto">Incluidos en Presupuesto</option>
+                  <option value="fuera_ppto">Fuera de Presupuesto</option>
+                  <option value="grupal">Grupales (2+ personas)</option>
+                  <option value="ingresos">Reembolsos / Tax-Free</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#8492A6] mb-1">
+                  Tarjeta / Medio
+                </label>
+                <select
+                  value={selectedTC}
+                  onChange={(e) => setSelectedTC(e.target.value)}
+                  className="w-full bg-[#151B27] border border-[#1C2436] rounded-lg px-2.5 py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                >
+                  <option value="todas">Todos los medios</option>
+                  <option value="__sin_tc__">Efectivo / Sin TC</option>
+                  {availableTCs.map((tc) => (
+                    <option key={tc} value={tc}>
+                      {tc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between text-[11px] text-[#8492A6] pt-1">
+            <span>
+              Mostrando <strong className="text-[#F1F5F9]">{filteredAndSortedGastos.length}</strong> de{' '}
+              <strong className="text-[#F1F5F9]">{gastos.length}</strong> registros
+            </span>
+            <span className="font-mono">
+              Total selección:{' '}
+              <strong className="text-[#00FF85]">
+                $ {Math.round(filteredTotalCOP).toLocaleString('es-CO')} COP
+              </strong>
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Lista de Transacciones */}
       {gastos.length === 0 ? (
         <div className="p-10 rounded-xl bg-[#0E121B] border border-[#1C2436] text-center relative z-10">
@@ -165,9 +409,21 @@ export function BilleteraView({
           <p className="text-sm font-semibold text-[#F1F5F9]">No hay gastos registrados aún</p>
           <p className="text-xs text-[#8492A6] mt-1">Usa el botón para añadir consumos en cualquiera de las monedas de la ruta.</p>
         </div>
+      ) : filteredAndSortedGastos.length === 0 ? (
+        <div className="p-10 rounded-xl bg-[#0E121B] border border-dashed border-[#1C2436] text-center relative z-10 space-y-2">
+          <Filter className="w-8 h-8 text-[#8492A6] mx-auto opacity-40" />
+          <p className="text-sm font-semibold text-[#F1F5F9] m-0">No hay gastos que coincidan con los filtros</p>
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="px-3 py-1.5 rounded-lg bg-[#151B27] border border-[#1C2436] text-xs font-bold text-[#00E5FF] cursor-pointer"
+          >
+            Limpiar filtros
+          </button>
+        </div>
       ) : (
         <div className="space-y-3 relative z-10">
-          {gastos.map((g) => {
+          {filteredAndSortedGastos.map((g) => {
             const isIngreso = g.esIngreso;
             const isAdelantado = g.pagadoAdelantado;
             const isTerceros = g.noComputar;
