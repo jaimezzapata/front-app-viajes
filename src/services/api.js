@@ -1,5 +1,5 @@
 const defaultBase = (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1')
-  ? 'https://back-app-viajes.onrender.com'
+  ? 'https://back-app-viajes.vercel.app'
   : 'http://localhost:4000';
 
 const rawBase = import.meta.env.VITE_API_URL || defaultBase;
@@ -31,9 +31,9 @@ export async function apiRequest(endpoint, options = {}) {
     });
   } catch (netErr) {
     // Si la llamada fue a localhost / local y falló (ej. servidor local no iniciado),
-    // intentar automáticamente contra el backend oficial en la nube (Render)
+    // intentar automáticamente contra el backend oficial en la nube (Vercel)
     const isLocalApi = API_BASE.includes('localhost') || API_BASE.includes('127.0.0.1');
-    const CLOUD_FALLBACK = 'https://back-app-viajes.onrender.com/api';
+    const CLOUD_FALLBACK = 'https://back-app-viajes.vercel.app/api';
 
     if (isLocalApi) {
       try {
