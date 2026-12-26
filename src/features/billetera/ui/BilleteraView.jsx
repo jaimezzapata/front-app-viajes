@@ -469,10 +469,26 @@ export function BilleteraView({
                             ? '🪪 Impuestos / Permisos (K-ETA, ETIAS)'
                             : g.categoria}
                         </span>
-                        <span className="text-[11px] text-[#8492A6] flex items-center gap-1">
+                        <span className="text-[11px] text-[#8492A6] flex items-center gap-1" title="Fecha de la compra o evento">
                           <Calendar className="w-3 h-3 text-[#8492A6]" />
-                          {new Date(g.fechaGasto).toLocaleDateString()}
+                          Compra: {new Date(g.fechaGasto).toLocaleDateString('es-CO')}
                         </span>
+                        {(() => {
+                          const regTs = getGastoRegistrationTimestamp(g);
+                          if (!regTs) return null;
+                          const regDate = new Date(regTs);
+                          return (
+                            <span
+                              className="text-[11px] text-[#00E5FF] bg-[#00E5FF]/10 border border-[#00E5FF]/20 px-1.5 py-0.5 rounded flex items-center gap-1 font-mono"
+                              title="Fecha y hora exacta en que se registró este gasto en la app"
+                            >
+                              <Clock className="w-3 h-3 shrink-0" />
+                              Registrado:{' '}
+                              {regDate.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })}{' '}
+                              {regDate.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false })}
+                            </span>
+                          );
+                        })()}
                         {/* Indicador de divisa original */}
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00E5FF] bg-[#00E5FF]/10 px-2 py-0.5 rounded border border-[#00E5FF]/20">
                           <span>{currMeta.flag || '💱'}</span>
